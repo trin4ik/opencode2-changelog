@@ -405,9 +405,11 @@ export function ChangelogDialog(props: {
         </Action>
       </box>
       <Show when={props.refreshing || updateStatus()}>
+        {/* @note One row: the dropdown anchor below assumes the status takes exactly one line. */}
         <text
           paddingX={2}
           flexShrink={0}
+          wrapMode="none"
           fg={props.refreshFailed ? theme.text.feedback.warning.base : theme.text.muted}
         >
           {props.refreshing
