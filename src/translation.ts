@@ -472,20 +472,27 @@ export function createTranslator(
 
 const CHUNK_CHARS = 2000
 
-/** Splits Markdown before headings, list items and paragraphs (never inside code fences) into parts of ~2000 chars. */
+/**
+ * Splits Markdown into parts of ~2000 chars before top-level headings, list items and paragraphs. Only unindented
+ * lines outside code fences start a part, so nested lists and indented code stay whole and trimming loses nothing.
+ */
 function chunks(text: string) {
   const result: string[] = []
   let current = ""
-  let fenced = false
+  let fence: { char: string; length: number } | undefined
   let blank = false
   for (const line of text.split(/(?<=\n)/)) {
-    const boundary = !fenced && (blank || /^(?:#|[-*+] |\d+\. )/.test(line))
+    const boundary = !fence && /^\S/.test(line) && (blank || /^(?:#|[-*+] |\d+\. )/.test(line))
     if (boundary && current.trim() && current.length + line.length > CHUNK_CHARS) {
       result.push(current)
       current = ""
     }
     current += line
-    if (/^\s*(?:```|~~~)/.test(line)) fenced = !fenced
+    // Same fence rule as releases.ts: only a matching marker at least as long, alone on its line, closes it.
+    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1]
+    if (marker && !fence) fence = { char: marker[0]!, length: marker.length }
+    else if (marker && marker[0] === fence?.char && marker.length >= fence.length && line.trim() === marker)
+      fence = undefined
     blank = !line.trim()
   }
   return current.trim() || !result.length ? [...result, current] : result.with(-1, result.at(-1)! + current)
