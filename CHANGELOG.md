@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — 2026-12-05
 
 - Fit the changelog window to the notes, with scrolling for long releases.
 - Show saved notes while checking for updates. Unpinned windows follow a new release; pinned windows show a notice.
@@ -9,6 +9,7 @@
 - Fix: translation and the model list now use the open window's directory. Without it the request went to the
   server's start directory; when that location was idle-evicted, the request booted it and failed with
   "Model not found" before its providers loaded.
+- Development: `src/` 4035 → 3400 lines (`src/motion` 786 → 569); a plugin start no longer reads the notes cache.
 
 ## 0.1.3 — 2026-11-01
 
