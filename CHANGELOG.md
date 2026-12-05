@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Translate long releases in parallel parts of about 2000 characters, split at headings, list items and paragraphs
+  (never inside code blocks): 2.4.5 into Chinese on deepseek-v4.1-flash took ~35 s instead of ~100 s.
+- Fix: Decode and Split-flap transitions and the loading wave now animate CJK, kana, Hangul, Greek and accented
+  Latin letters; before only plain Latin and Cyrillic moved.
+
 ## 0.2.0 — 2026-12-05
 
 - Fit the changelog window to the notes, with scrolling for long releases.

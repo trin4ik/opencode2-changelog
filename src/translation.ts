@@ -335,7 +335,21 @@ export function createTranslator(
         const saved = cache()?.entries?.[key(model)]?.text
         if (validText(saved, text)) return { text: saved }
         const instructions = translationInstructions(settings, settings.prompt)
-        const translated = await request(instructions, text, "RELEASE_NOTES", model, requestSignal)
+        // @note Output speed bounds a long release (~100 s for 11 KB on a flash model), so parts run in parallel;
+        // the first failure cancels the rest, and the whole result is cached as before.
+        const group = new AbortController()
+        const signal = AbortSignal.any([requestSignal, group.signal])
+        const parts = await Promise.all(
+          chunks(text).map(async (part) => {
+            const result = await request(instructions, part, "RELEASE_NOTES", model, signal)
+            if (!validText(result, part)) throw new Error("Translation returned empty, truncated, or excessive text.")
+            return result.trim() + /\s*$/.exec(part)![0]
+          }),
+        ).catch((error) => {
+          group.abort(error)
+          throw error
+        })
+        const translated = parts.join("").trimEnd()
         if (!validText(translated, text)) throw new Error("Translation returned empty, truncated, or excessive text.")
         await remember(save, boundedEntries, key(model), { text: translated }, requestSignal)
         return { text: translated }
@@ -454,6 +468,27 @@ export function createTranslator(
       })
     },
   }
+}
+
+const CHUNK_CHARS = 2000
+
+/** Splits Markdown before headings, list items and paragraphs (never inside code fences) into parts of ~2000 chars. */
+function chunks(text: string) {
+  const result: string[] = []
+  let current = ""
+  let fenced = false
+  let blank = false
+  for (const line of text.split(/(?<=\n)/)) {
+    const boundary = !fenced && (blank || /^(?:#|[-*+] |\d+\. )/.test(line))
+    if (boundary && current.trim() && current.length + line.length > CHUNK_CHARS) {
+      result.push(current)
+      current = ""
+    }
+    current += line
+    if (/^\s*(?:```|~~~)/.test(line)) fenced = !fenced
+    blank = !line.trim()
+  }
+  return current.trim() || !result.length ? [...result, current] : result.with(-1, result.at(-1)! + current)
 }
 
 function translationInstructions(settings: TranslationSettings, prompt: string) {
