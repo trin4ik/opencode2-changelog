@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 — 2026-12-05
 
 - Translate long releases in parallel parts of about 2000 characters, split at headings, list items and paragraphs
   (never inside code blocks): 2.4.5 into Chinese on deepseek-v4.1-flash took ~35 s instead of ~100 s.
