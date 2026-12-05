@@ -15,7 +15,7 @@ function wave(frame: LoadingFrame, cell: Cell, step: number) {
   if ((cell.x * 7 + cell.y) % 3 !== 0) return false
   const age = (((step - cell.x - cell.y * 2) % WAVE_PERIOD) + WAVE_PERIOD) % WAVE_PERIOD
   if (age >= WAVE_LENGTH) return false
-  const path = intermediates(cell.glyph)
+  const path = intermediates(cell)
   if (!path) return false
   const id = hash(cell.x, cell.y, 41)
   const glyph = age === 0 ? (lookalike(cell.glyph) ?? path[0]!) : path[age]!
@@ -41,7 +41,7 @@ function glitch(frame: LoadingFrame, cell: Cell) {
   const cycle = Math.floor(time / period)
   const tick = Math.floor((time % period) / TICK_MS)
   if (tick >= GLITCH_TICKS || random(id, cycle, 29) >= GLITCH_CHANCE) return
-  const swap = lookalike(cell.glyph) ?? intermediates(cell.glyph)?.[hash(id, cycle) % 3]
+  const swap = lookalike(cell.glyph) ?? intermediates(cell)?.[hash(id, cycle) % 3]
   if (!swap) return
   const bold = cell.attributes | TextAttributes.BOLD
   const glyph = tick === GLITCH_TICKS - 1 ? cell.glyph : swap
@@ -56,7 +56,6 @@ export const glitchLoading: LoadingAnimation = {
   paint(frame) {
     const step = Math.floor(frame.elapsed / TICK_MS)
     for (const cell of frame.cells) {
-      if (cell.width !== 1) continue
       if (!wave(frame, cell, step)) glitch(frame, cell)
     }
   },

@@ -52,11 +52,26 @@ export const random = (a: number, b = 0, c = 0) => hash(a, b, c) / 0x1_0000_0000
 
 const LATIN = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#?$&"
 const CYRILLIC = "абвгдеёжзийклмнопрстуфхцчшщъыьэюяіїєґ"
-/** Same-case alphabet of a single-cell letter/digit; complex and wide graphemes are left intact. */
-export function alphabetFor(glyph: string): string | undefined {
+const GREEK = "αβγδεζηθικλμνξοπρστυφχψω"
+// Wide (two-cell) scripts: every replacement has the same width as the source, so the layout never shifts.
+const WIDE: [RegExp, string][] = [
+  [/^\p{Script=Hiragana}$/u, "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん"],
+  [/^\p{Script=Katakana}$/u, "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン"],
+  [/^\p{Script=Hangul}$/u, "가나다라마바사아자차카타파하거너더러머버서어저처커터퍼허고노도로모보소오조초코토포호"],
+  [/^\p{Script=Han}$/u, "的一是不了人我在有他这中大来上国个到说们为子和你地出道也时年得就那要下以生会自着去之过家学对可她里后小么心多天而能好都然没日于起还发成事只作当想看文无开手十用主行方又如前所本见经头面点从动两长知民样现分将外"],
+] // prettier-ignore
+/**
+ * Same-case alphabet of a letter/digit whose glyphs have the cell's width (accents use their base letter);
+ * other graphemes, including half-width kana and jamo sequences, are left intact.
+ */
+export function alphabetFor({ glyph, width }: Pick<Cell, "glyph" | "width">): string | undefined {
+  if (width === 2) return WIDE.find(([script]) => script.test(glyph))?.[1]
+  if (width !== 1) return
   const lower = glyph.toLowerCase()
-  if (/^[a-z0-9#?$&]$/.test(lower)) return glyph === lower && /[a-z]/.test(lower) ? LATIN.toLowerCase() : LATIN
-  if (lower.length === 1 && CYRILLIC.includes(lower)) return glyph === lower ? CYRILLIC : CYRILLIC.toUpperCase()
+  const base = lower.normalize("NFD").replace(/(?<=^\p{L})\p{M}+$/u, "")
+  if (/^[a-z0-9#?$&]$/.test(base)) return glyph === lower && /[a-z]/.test(base) ? LATIN.toLowerCase() : LATIN
+  if (base.length === 1 && CYRILLIC.includes(base)) return glyph === lower ? CYRILLIC : CYRILLIC.toUpperCase()
+  if (base.length === 1 && GREEK.includes(base)) return glyph === lower ? GREEK : GREEK.toUpperCase()
   return
 }
 
@@ -64,10 +79,10 @@ export function randomGlyph(alphabet: string, a: number, b = 0, c = 0): string {
   return alphabet[hash(a, b, c) % alphabet.length]!
 }
 
-export function intermediates(glyph: string): string[] | undefined {
-  const alphabet = alphabetFor(glyph)
+export function intermediates(cell: Pick<Cell, "glyph" | "width">): string[] | undefined {
+  const alphabet = alphabetFor(cell)
   if (!alphabet) return
-  const index = Math.max(0, alphabet.indexOf(glyph))
+  const index = Math.max(0, alphabet.indexOf(cell.glyph))
   return [7, 14, 21].map((step) => alphabet[(index + step) % alphabet.length]!)
 }
 

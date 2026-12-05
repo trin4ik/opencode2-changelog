@@ -8,10 +8,9 @@ const STEP_MS = 50
 export const decode: TransitionAnimation = {
   id: "decode",
   title: "Decode",
-  duration: (cell, random) =>
-    cell.width === 1 && alphabetFor(cell.glyph) ? MIN_MS + Math.round(random * (MAX_MS - MIN_MS)) : 0,
+  duration: (cell, random) => (alphabetFor(cell) ? MIN_MS + Math.round(random * (MAX_MS - MIN_MS)) : 0),
   enter(frame, item, local) {
-    const glyph = randomGlyph(alphabetFor(item.cell.glyph)!, item.seed, frame.seed, Math.floor(local / STEP_MS))
+    const glyph = randomGlyph(alphabetFor(item.cell)!, item.seed, frame.seed, Math.floor(local / STEP_MS))
     frame.canvas.draw(item.cell, glyph, frame.colors.accent)
   },
   leave: leaveDimmed,
