@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Fit the changelog window to the notes, with scrolling for long releases.
+- Show saved notes while checking for updates. Unpinned windows follow a new release; pinned windows show a notice.
+- Migrate notes, translations and selections out of the TUI store and load them only when opening the changelog.
+- Reduce animation capture work without removing the loading effect or any of the three transitions.
+
 ## 0.1.3 — 2026-11-01
 
 - Fix: after a refresh found newer notes, the window showed the new version number over the previous release's

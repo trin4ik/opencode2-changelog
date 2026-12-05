@@ -2,6 +2,7 @@
 import { usePlugin } from "@opencode/plugin/tui"
 import { SyntaxStyle, type ScrollBoxRenderable } from "@opentui/core"
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from "solid-js"
+import { Action } from "./changelog-action"
 import type { ChangelogService } from "./changelog-service"
 import { createBodyMotion } from "./motion/engine"
 import { loading, transitionById } from "./motion/index"
@@ -25,7 +26,6 @@ export function createReader(input: {
   service: ChangelogService
   releases: () => Release[]
   version: () => string | undefined
-  /** Open editor of the window, if any: the reader is hidden then and must not animate. */
   editor: () => string | undefined
   onModelError: (message: string) => void
 }) {
@@ -33,7 +33,6 @@ export function createReader(input: {
   const service = input.service
   const theme = context.theme.surface("dialog")
   const release = createMemo(() => input.releases().find((item) => item.version === input.version()))
-  // Version and hash: notes refreshed upstream under the same version are a different text to translate.
   const releaseKey = (item = release()) => (item ? `${item.version}:${item.hash}` : "")
   const level = () => service.settings().detail ?? "important"
   const original = () => service.settings().original === true
@@ -42,12 +41,10 @@ export function createReader(input: {
     release: string
     source: string
     text: string
-    language: string
   }>()
   const [selection, setSelection] = createSignal<{
     key: string
     ids: string[]
-    model?: ModelRef
     busy: boolean
     error: string
   }>({ key: "", ids: [], busy: false, error: "" })
@@ -55,9 +52,7 @@ export function createReader(input: {
   const [error, setError] = createSignal("")
   const [retry, setRetry] = createSignal(0)
   let scroll: ScrollBoxRenderable | undefined
-  let disposed = false
   let pendingVisualUpdate: (() => void) | undefined
-  let lastSourceKey: string | undefined
   let automaticModelKey: string | undefined
   // Automatic persistence updates the picker, not the identity of the request that just completed.
   const requestModel = createMemo<{ key: string; revision: number }>((previous) => {
@@ -73,11 +68,8 @@ export function createReader(input: {
   const motion = createBodyMotion(
     context,
     () => {
-      // ScrollBox.viewport and Renderable coordinates are public in OpenTUI 0.6.8.
-      // Never inspect the host dialog tree: only this reader's own laid-out viewport may be painted.
       const viewport = scroll?.viewport
-      if (input.editor() || !viewport || viewport.isDestroyed || viewport.width < 1 || viewport.height < 1)
-        return undefined
+      if (input.editor() || !viewport || viewport.isDestroyed) return
       return {
         x: viewport.x,
         y: viewport.y,
@@ -102,13 +94,11 @@ export function createReader(input: {
     context.renderer.nativeScene,
   )
   onCleanup(() => {
-    disposed = true
     motion.dispose()
     void context.renderer.idle().then(() => syntax.destroy())
   })
 
-  // A running wait keeps the frame it captured. Other notes (a refresh replaced the release) need a fresh capture,
-  // or the previous release's text stays frozen under the loading animation until the translation arrives.
+  // @note A new release must not freeze the previous text under its loading effect.
   let waitingRelease: string | undefined
   function wait() {
     const key = untrack(() => releaseKey())
@@ -116,7 +106,9 @@ export function createReader(input: {
     waitingRelease = key
     motion.wait()
   }
-  function reveal(update: () => void) {
+  function reveal(update: () => void, instant = false) {
+    if (instant) motion.cancel()
+    if (instant || input.editor()) return update()
     const apply = () => {
       if (pendingVisualUpdate === apply) pendingVisualUpdate = undefined
       update()
@@ -131,12 +123,11 @@ export function createReader(input: {
     if (key === JSON.stringify(settings.model)) return
     automaticModelKey = key
     void service.rememberModel(model).catch((cause) => {
-      if (!disposed) input.onModelError(`Model choice not saved: ${String(cause)}`)
+      if (!lifetime.signal.aborted) input.onModelError(`Model choice not saved: ${String(cause)}`)
     })
   }
 
   const parsed = createMemo(() => {
-    // Full notes never depend on the item selector's narrower Markdown grammar.
     if (level() === "full") return { items: [], error: "" }
     const item = release()
     try {
@@ -145,10 +136,9 @@ export function createReader(input: {
       return { items: [], error: cause instanceof Error ? cause.message : String(cause) }
     }
   })
-  const selectionKey = createMemo(() =>
+  const requestKey = createMemo(() =>
     JSON.stringify([
-      release()?.version,
-      release()?.hash,
+      releaseKey(),
       level(),
       requestModel().revision,
       service.settings().freeOnly,
@@ -157,27 +147,23 @@ export function createReader(input: {
       service.settings().prompt,
       original(),
       level() === "personal" ? service.settings().interests : undefined,
+      retry(),
     ]),
   )
-  const personal = createMemo(() =>
-    level() === "personal" && selection().key === selectionKey() ? selection() : undefined,
-  )
+  const personal = () => (level() === "personal" && selection().key === requestKey() ? selection() : undefined)
   const mainSource = createMemo(() => mainNotes(parsed().items))
-  const source = createMemo(() => {
-    if (level() === "full" || parsed().error) return release()?.markdown ?? ""
-    const ids = level() === "personal" ? (personal()?.ids ?? []) : []
-    return withSelected(mainSource(), ids)
-  })
-  // The shown text with the source it came from: a kept translation of the previous view has a different source.
+  const source = createMemo(() => notes(personal()?.ids ?? []))
   const displayed = createMemo(() => {
     const ready = translated()
-    const untranslated = { text: source(), source: source() }
-    if (original() || parsed().error || error()) return untranslated
-    // Keep the last readable translation while the next view of the same notes is being generated;
-    // other or refreshed notes show their original at once, never the previous release's translation.
-    if (!ready || ready.release !== releaseKey()) return untranslated
-    if (busy() || personal()?.busy || ready.source === source()) return ready
-    return untranslated
+    if (
+      !original() &&
+      !parsed().error &&
+      !error() &&
+      ready?.release === releaseKey() &&
+      (busy() || personal()?.busy || ready.source === source())
+    )
+      return ready
+    return { text: source(), source: source() }
   })
   const presentation = createMemo(() => withoutLeadIn(readableNotes(displayed().text), displayed().source))
   const problem = createMemo(() => {
@@ -189,201 +175,106 @@ export function createReader(input: {
     return "Translation failed. Showing the original; details are under Source."
   })
 
-  function withSelected(main: string, ids: string[]) {
+  function notes(ids: string[]) {
+    if (level() === "full" || parsed().error) return release()?.markdown ?? ""
+    const main = mainSource()
     return ids.length
       ? `${main}\n\n## Matching your interests · ${ids.length}\n\n${renderItems(parsed().items, ids)}`.trim()
       : main
   }
 
+  const lifetime = new AbortController()
+  onCleanup(() => lifetime.abort())
+  const scrollKey = createMemo(() => JSON.stringify([releaseKey(), level(), source()]))
+  createEffect(on(scrollKey, () => scroll?.scrollTo(0)))
   createEffect(
-    on(
-      createMemo(() => JSON.stringify([selectionKey(), retry()])),
-      () => {
-        const key = selectionKey()
-        const controller = new AbortController()
-        onCleanup(() => controller.abort())
-        const item = release()
-        setSelection({ key, ids: [], busy: false, error: "" })
-        if (
-          !item ||
-          level() !== "personal" ||
-          parsed().error ||
-          !service.settings().interests?.trim() ||
-          !candidateItems(parsed().items).length
-        )
-          return
-        setSelection({ key, ids: [], busy: true, error: "" })
-        if (!input.editor()) wait()
-        const settings = service.settings()
-        const combined = !original() && !isEnglish(settings.language)
-        const operation = combined
-          ? service.translator.personal(item, { ...settings, detail: "personal" }, controller.signal)
-          : service.translator.select(item, { ...settings, detail: "personal" }, controller.signal)
-        void operation.then(
-          (result) => {
-            if (controller.signal.aborted) return
-            const valid = new Set(candidateItems(parsed().items).map((item) => item.id))
-            const ids = [...new Set(result.ids)].filter((id) => valid.has(id)).slice(0, 5)
-            const update = () => {
-              if (controller.signal.aborted || disposed) return
-              batch(() => {
-                setSelection({ key, ids, model: result.model, busy: false, error: "" })
-                if ("text" in result && typeof result.text === "string")
-                  setTranslated({
-                    release: releaseKey(item),
-                    source: withSelected(mainSource(), ids),
-                    text: result.text,
-                    language: settings.language,
-                  })
-              })
-            }
-            // A saved translation of other notes has no frame of the same text to morph from: show it at once.
-            const instant =
-              "text" in result && "cached" in result && !!result.cached && translated()?.release !== releaseKey(item)
-            if ("text" in result && !input.editor() && !instant) reveal(update)
-            else {
-              if (instant) motion.cancel()
-              update()
-              // A selection that leaves the already displayed source unchanged starts no translation.
-              const ready = translated()
-              if (
-                !("text" in result) &&
-                ready?.release === releaseKey(item) &&
-                ready.source === source() &&
-                ready.language === settings.language
-              )
-                motion.cancel()
-            }
-            rememberModel(result.model, settings)
-          },
-          (cause: unknown) => {
-            if (controller.signal.aborted) return
-            motion.cancel()
-            // Provider errors can echo request data, including the user's private interests.
-            setSelection({
-              key,
-              ids: [],
-              busy: false,
-              error: FREE_LIMIT.test(errorMessage(cause))
-                ? "Free matching unavailable: service limit reached. Showing highlights."
-                : "The model could not match items. Highlights kept.",
-            })
-          },
-        )
-      },
-    ),
+    on(requestKey, (key) => {
+      const controller = new AbortController()
+      onCleanup(() => controller.abort())
+      void updateNotes(key, controller.signal)
+    }),
   )
 
-  createEffect(
-    on(
-      createMemo(() =>
-        JSON.stringify([
-          release()?.version,
-          release()?.hash,
-          source(),
-          original(),
-          level(),
-          service.settings().language,
-          service.settings().prompt,
-          requestModel().revision,
-          service.settings().freeOnly,
-          personal()?.busy,
-          personal()?.model,
-          retry(),
-        ]),
-      ),
-      () => {
-        const text = source()
-        const showOriginal = original()
-        const detail = level()
-        const controller = new AbortController()
-        // Selector -> translation is one wait. The replacement request owns cancel/reveal, not this cleanup.
-        onCleanup(() => controller.abort())
-        setError("")
-        setBusy(false)
-        const sourceKey = JSON.stringify([release()?.version, release()?.hash, level(), text])
-        if (sourceKey !== lastSourceKey) scroll?.scrollTo(0)
-        lastSourceKey = sourceKey
-        if (!text.trim() || parsed().error || (detail === "personal" && (!personal() || personal()?.busy))) {
-          if (!personal()?.busy) motion.cancel()
-          return
-        }
-        const settings = service.settings()
-        const currentRelease = releaseKey()
-        if (
-          detail === "personal" &&
-          translated()?.release === currentRelease &&
-          translated()?.source === text &&
-          translated()?.language === settings.language
-        )
-          return
-        const preferred = settings.freeOnly ? (personal()?.model ?? settings.model) : settings.model
-        // English and explicit original require no translation, but personal selection still reveals its result.
-        if (showOriginal || isEnglish(settings.language)) {
-          const update = () => {
-            if (!controller.signal.aborted && !disposed)
-              setTranslated({ release: currentRelease, source: text, text, language: settings.language })
-          }
-          if (input.editor()) update()
-          else reveal(update)
-          return
-        }
-        setBusy(true)
-        if (!input.editor()) wait()
-        void service.translator
-          .translate(text, { ...settings, detail, model: preferred && { ...preferred } }, controller.signal)
-          .then(
-            (result) => {
-              if (controller.signal.aborted) return
-              setBusy(false)
-              // Capture the clean old frame before changing Markdown, including synchronous cache hits.
-              const update = () => {
-                if (!controller.signal.aborted && !disposed)
-                  setTranslated({
-                    release: currentRelease,
-                    source: text,
-                    text: result.text,
-                    language: settings.language,
-                  })
-              }
-              // A saved translation of other notes has no frame of the same text to morph from: show it at once.
-              const instant = result.cached && translated()?.release !== currentRelease
-              if (instant) motion.cancel()
-              if (input.editor() || instant) update()
-              else reveal(update)
-              rememberModel(result.model, settings)
-            },
-            (cause: unknown) => {
-              if (controller.signal.aborted) return
-              setError(cause instanceof Error ? cause.message : String(cause))
-              setBusy(false)
-              motion.cancel()
-            },
-          )
-      },
-    ),
-  )
-
-  // Editors hide the reader, not the request. Resume its visual wait only when the reader returns.
-  createEffect(
-    on(
-      input.editor,
-      (value) => {
-        pendingVisualUpdate?.()
+  async function updateNotes(key: string, signal: AbortSignal) {
+    const item = release()
+    const settings = service.settings()
+    const currentRelease = releaseKey()
+    const plain = original() || isEnglish(settings.language)
+    const empty = { key, ids: [], busy: false, error: "" }
+    batch(() => {
+      setError("")
+      setBusy(false)
+      setSelection(empty)
+    })
+    if (!item || parsed().error) return motion.cancel()
+    const candidates = level() === "personal" && settings.interests?.trim() ? candidateItems(parsed().items) : []
+    function show(source: string, text: string, cached?: boolean, ids?: string[]) {
+      reveal(
+        () => {
+          if (signal.aborted) return
+          batch(() => {
+            if (ids) setSelection({ ...empty, ids })
+            setTranslated({ release: currentRelease, source, text })
+          })
+        },
+        cached && translated()?.release !== currentRelease,
+      )
+    }
+    if (candidates.length) {
+      setSelection({ ...empty, busy: true })
+      if (!input.editor()) wait()
+      try {
+        const result = plain
+          ? await service.translator.select(item, settings, signal)
+          : await service.translator.personal(item, settings, signal)
+        if (signal.aborted) return
+        const ids = result.ids
+        const source = notes(ids)
+        const text = "text" in result && typeof result.text === "string" ? result.text : source
+        show(source, text, result.cached, ids)
+        rememberModel(result.model, settings)
+        return
+      } catch (cause) {
+        if (signal.aborted) return
         motion.cancel()
-        if (!value && (busy() || personal()?.busy)) wait()
-      },
-      { defer: true },
-    ),
-  )
+        // @note Gateway errors may contain the user's private interests.
+        setSelection({
+          ...empty,
+          error: FREE_LIMIT.test(errorMessage(cause))
+            ? "Free matching unavailable: service limit reached. Showing highlights."
+            : "The model could not match items. Highlights kept.",
+        })
+      }
+    }
+    const text = notes([])
+    if (!text.trim()) return motion.cancel()
+    if (plain) return show(text, text)
+    setBusy(true)
+    if (!input.editor()) wait()
+    try {
+      const result = await service.translator.translate(text, settings, signal)
+      if (signal.aborted) return
+      setBusy(false)
+      show(text, result.text, result.cached)
+      rememberModel(result.model, settings)
+    } catch (cause) {
+      if (signal.aborted) return
+      setError(cause instanceof Error ? cause.message : String(cause))
+      setBusy(false)
+      motion.cancel()
+    }
+  }
+
+  // @note Editors suspend the effect, not the request.
   createEffect(
     on(
-      animations,
-      (enabled) => {
-        if (!enabled) {
+      [input.editor, animations],
+      ([editor, enabled], previous) => {
+        if (!enabled || editor !== previous?.[0]) {
           pendingVisualUpdate?.()
           motion.cancel()
-        } else if (!input.editor() && (busy() || personal()?.busy)) wait()
+        }
+        if (enabled && !editor && (busy() || personal()?.busy)) wait()
       },
       { defer: true },
     ),
@@ -393,7 +284,6 @@ export function createReader(input: {
     release,
     level,
     original,
-    animations,
     parsed,
     personal,
     source,
@@ -411,10 +301,8 @@ export function createReader(input: {
 
 export function ChangelogReader(props: {
   reader: ReturnType<typeof createReader>
-  /** Why the shown release may differ from the expected one. */
   notice: string
   onChooseModel: () => void
-  /** Click on the reader while a dropdown is open. */
   onBackdrop: (event: { stopPropagation: () => void }) => void
 }) {
   const context = usePlugin()
@@ -422,27 +310,11 @@ export function ChangelogReader(props: {
   const reader = props.reader
   return (
     <>
-      <Show when={props.notice}>
-        <box paddingLeft={2} paddingRight={2} paddingTop={1} flexShrink={0}>
-          <text fg={theme.text.feedback.warning.base} wrapMode="word">
-            {props.notice}
-          </text>
-        </box>
-      </Show>
-      <Show when={reader.error() || reader.personal()?.error}>
-        <box paddingLeft={2} paddingRight={2} paddingTop={1} flexShrink={0}>
-          <text fg={theme.text.feedback.warning.base} wrapMode="word">
-            {reader.problem() || reader.personal()?.error}
-          </text>
-          <text selectable={false} fg={theme.text.action.primary.base} onMouseUp={props.onChooseModel}>
-            Choose another model ›
-          </text>
-        </box>
-      </Show>
+      <Notice text={props.notice} />
+      <Notice text={reader.problem() || reader.personal()?.error} chooseModel={props.onChooseModel} />
       <box
         backgroundColor={context.theme.background.raised.high}
-        paddingTop={1}
-        paddingBottom={1}
+        paddingY={1}
         flexGrow={1}
         flexShrink={1}
         minHeight={0}
@@ -452,8 +324,9 @@ export function ChangelogReader(props: {
           id="changelog-reader"
           ref={reader.setScroll}
           flexGrow={1}
+          flexShrink={1}
           minHeight={0}
-          contentOptions={{ minHeight: 0, paddingLeft: 2, paddingRight: 2 }}
+          contentOptions={{ minHeight: 0, paddingX: 2 }}
           backgroundColor={context.theme.background.raised.high}
           scrollbarOptions={{ visible: false }}
         >
@@ -475,5 +348,19 @@ export function ChangelogReader(props: {
         </scrollbox>
       </box>
     </>
+  )
+}
+
+function Notice(props: { text?: string; chooseModel?: () => void }) {
+  const theme = usePlugin().theme.surface("dialog")
+  return (
+    <Show when={props.text}>
+      <box paddingX={2} paddingTop={1} flexShrink={0}>
+        <text fg={theme.text.feedback.warning.base} wrapMode="word">
+          {props.text}
+        </text>
+        <Show when={props.chooseModel}>{(choose) => <Action run={choose()}>Choose another model ›</Action>}</Show>
+      </box>
+    </Show>
   )
 }

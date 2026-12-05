@@ -20,7 +20,10 @@ What OpenCode behaviour this plugin relies on, why, and against which versions i
 - `ui.dialog.show` for the reader, `ui.dialog.set` for size/placement.
   `ui.dialog.select` **replaces** the current dialog, so model/variant pickers close the reader;
   the plugin reopens it on the same version afterwards. Language and view live in settings, translations in cache.
-- `storage.store` for plugin-scoped durable state: preferences, translation and selection caches, `source.v2`.
+- `storage.store` for preferences and the launch marker; public `app.channel` selects the plugin cache directory.
+  Both are available on the minimum release (2.1.4). In 2.4.4, `packages/tui/src/context/storage.tsx` synchronously
+  reads each registered JSON document at registration and reloads all registered documents after a directory event.
+  The plugin therefore reads notes, translations and selections on demand outside the watched directory.
 - Theme tokens are `base` / `focused`; there is no `default` token. Optional tokens (e.g. `text.feedback.error`)
   may be missing and must not break rendering.
 - `client.generate.text({ prompt, model }, { signal })` is stateless: no session, history, project instructions or
@@ -48,9 +51,10 @@ models are owned by the plugin; the main session model is never changed.
 The built-in `app.highlights` keeps at most five items per release, truncated (title 60, description 300 characters,
 trailing PR links stripped). It is not a full changelog, so the plugin builds its own source:
 
-1. `CHANGELOG.md` from `dev` (required): https://raw.githubusercontent.com/anomalyco/opencode/dev/CHANGELOG.md
-2. Newest version from the endpoint OpenCode's own updater reads (`https://opencode.ai/update/api/latest/cli/npm`),
+1. Newest version from the endpoint OpenCode's own updater reads (`https://opencode.ai/update/api/latest/cli/npm`),
    then npm (`@opencode/cli` `latest`), and only then the GitHub tags API (`git/matching-refs/tags/v2.`).
+2. `CHANGELOG.md` from `dev` when the stored history is stale or missing a needed release:
+   https://raw.githubusercontent.com/anomalyco/opencode/dev/CHANGELOG.md
 3. The newest, installed and requested versions missing from `dev` come from their tag's `CHANGELOG.md`, otherwise
    from the GitHub Release body (`releases/tags/v<version>`).
 
@@ -66,11 +70,13 @@ Why this chain, as observed on 2026-10-29:
   The updater endpoint and `raw.githubusercontent.com` are not rate-limited that way. GitHub errors never break notes
   from `dev`.
 
-Cache (`source.v2`; `source.v1` is ignored): stores the `dev` text, added versions and the newest tag.
-A valid cache renders synchronously. TTL is 1 hour and a refresh starts only when the window opens.
-The cache also records which versions were looked up (`checked`). A wanted version that was never looked up — e.g.
-the new installed version right after an OpenCode update — is fetched at once; one that was looked up and is still
-missing, or an unknown newest version, is rechecked at most every 5 minutes.
+The `source.v2` cache stores the `dev` text, added versions, the newest tag and the times of the source fetch and
+latest check. A warm window renders the cache without waiting for a network response. Source TTL is 1 hour;
+the lightweight latest check is due after 5 minutes. A needed version not previously checked is fetched at once.
+On first open, `source.v2`, `translations.v1` and `selections.v1` move to the per-channel plugin cache and obsolete
+`source.v1` is removed. Each open checks the cache files' modification times and only rereads changed files.
+A cache write reads the current file, merges entries and replaces it via rename. There is no cross-process lock:
+simultaneous writes can occasionally drop a cached answer, which can be generated again.
 A cold close aborts the HTTP request; a warm refresh belongs to setup and is aborted on unload.
 Absent versions are never invented. The UI states when a different version is shown. Only real version sections
 are kept, and the translation cache is keyed by a hash of the text actually received.

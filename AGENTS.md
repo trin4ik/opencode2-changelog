@@ -38,10 +38,13 @@ npm run build         # dist/, written atomically (a running TUI hot-reloads it)
 ## Rules
 
 - **Never load OpenCode in the background.** No polling, no network requests from timers, render or animation
-  frames. Notes are fetched only when the window opens (1 h cache, missing versions rechecked at most every 5 min).
+  frames. Opening shows cached notes and checks the newest V2 version at most every 5 min. Fetch the full history
+  after 1 h or when notes are missing. Only an unpinned window follows the newest version.
 - **Cancel what you start.** Every model request carries the window's `AbortSignal`; switching language, view or
   version aborts the request in flight and sends exactly one new one. Late answers are not cached.
 - **Cache before spending.** A cached translation or selection must work without the model catalog or network.
+  Open the three large cache files lazily in `opencode/plugin-cache/trin4ik.changelog/<channel>/`, outside `tui/`.
+  Keep choices and the launch marker in the host store.
 - **Money:** never substitute a paid model silently. Free-only rotation is limited to confirmed `$0` models and to
   model-specific failures (not rate limits, auth or network errors).
 - **Durable state holds explicit choices only.** Defaults (prompts, language list) must stay upgradable; corrupt

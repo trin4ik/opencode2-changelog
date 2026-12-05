@@ -49,7 +49,7 @@ assert.deepEqual(
   ["2.1.4", "2.1.2"],
   "do not invent missing versions",
 )
-assert.match(parsed[0]!.highlights, /Fast feature/)
+assert.match(releases.mainNotes(releases.releaseItems(parsed[0]!)), /Fast feature/)
 assert.match(parsed[0]!.markdown, /Full entry/)
 assert.deepEqual(parsed[0]!.prs, [4, 5])
 assert.equal(parsed[0]!.hash, releases.parseChangelog(source)[0]!.hash)
@@ -144,7 +144,14 @@ try {
   tags = ["v2.1.4"]
   updater = "2.1.4"
   requested.length = 0
-  assert.equal((await releases.loadReleases()).length, 2)
+  assert.equal(await releases.lookupLatest(), "2.1.4")
+  assert.deepEqual(
+    requested,
+    ["https://opencode.ai/update/api/latest/cli/npm"],
+    "checking latest does not fetch history",
+  )
+  requested.length = 0
+  assert.equal((await releases.loadChangelog()).releases.length, 2)
   assert.equal(requested.length, 2, "an up-to-date dev changelog needs only the updater lookup")
   // Reported bug: GitHub's API is rate-limited, yet `/update` already offers a release missing from dev.
   updater = "2.10.0"
@@ -170,7 +177,7 @@ try {
   assert.equal(offline.releases.length, 2, "and does not break the dev notes")
   globalThis.fetch = (async () =>
     new Response("denied", { status: 403, statusText: "Forbidden" })) as unknown as typeof fetch
-  await assert.rejects(releases.loadReleases(), /HTTP 403 Forbidden/)
+  await assert.rejects(releases.loadChangelog(), /HTTP 403 Forbidden/)
   // Reported bug: right after an OpenCode update the cache lacks the new installed version; fetch it at once.
   const cachedNow = { at: Date.now(), releases: parsed, latest: "2.1.4", checked: [] as string[] }
   assert.equal(isFresh(cachedNow, ["2.1.4"]), true)
@@ -181,7 +188,7 @@ try {
     new Promise((_resolve, reject) =>
       init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true }),
     )) as unknown as typeof fetch
-  const pending = releases.loadReleases(controller.signal)
+  const pending = releases.loadChangelog(controller.signal)
   controller.abort(new Error("cancelled"))
   await assert.rejects(pending, /cancelled/)
 } finally {
@@ -506,7 +513,7 @@ const uiTranslator = translations.createTranslator(
   () => ({ entries: {} }),
   async () => {},
 )
-const release: Release = { ...parsed[0]!, markdown: notes, highlights: parsed[0]!.highlights }
+const release: Release = { ...parsed[0]!, markdown: notes }
 const [uiRelease, setUiRelease] = createSignal(release)
 const [uiSettings, setUiSettings] = createSignal(settings())
 const [uiLatest, setUiLatest] = createSignal<string>()

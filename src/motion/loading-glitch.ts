@@ -1,10 +1,8 @@
-// "Reloaded" loading: a sparse diagonal wave turns letters over, and independent glitches flash across the text:
-// O→0, E→3 look-alikes, inverted "key cap" cells, red and bold letters, each snapping back to the original.
+// Sparse diagonal loading wave with independent look-alike and key-cap flashes.
 import { TextAttributes } from "@opentui/core"
 import { hash, intermediates, lookalike, random, type Cell, type LoadingAnimation, type LoadingFrame } from "./kit"
 
 const TICK_MS = 80
-// Wave: every third letter on a diagonal; the head is 3 ticks long, a cell repeats every 29 ticks.
 const WAVE_PERIOD = 29
 const WAVE_LENGTH = 3
 // Glitch: each letter gets its own period; a hit lasts GLITCH_TICKS ticks. About 1.5% of letters glitch at once.
@@ -20,7 +18,6 @@ function wave(frame: LoadingFrame, cell: Cell, step: number) {
   const path = intermediates(cell.glyph)
   if (!path) return false
   const id = hash(cell.x, cell.y, 41)
-  // The head prefers a look-alike (O→0), the tail turns over; a fixed third burns red, half the head is bold.
   const glyph = age === 0 ? (lookalike(cell.glyph) ?? path[0]!) : path[age]!
   const red = frame.colors.alert && id % 3 === 0
   const color = red
@@ -47,18 +44,11 @@ function glitch(frame: LoadingFrame, cell: Cell) {
   const swap = lookalike(cell.glyph) ?? intermediates(cell.glyph)?.[hash(id, cycle) % 3]
   if (!swap) return
   const bold = cell.attributes | TextAttributes.BOLD
-  // Last tick snaps back to the real letter, still emphasised, so the change reads as "and back".
   const glyph = tick === GLITCH_TICKS - 1 ? cell.glyph : swap
-  switch (hash(id, cycle, 5) % 4) {
-    case 0: // grey key cap: the letter on a dim grey cell (text colour blended 60% toward the background)
-      frame.canvas.draw(cell, glyph, frame.colors.text, frame.palette.fade(frame.colors.text, cell.bg)[5], bold)
-      return
-    case 1: // red
-      frame.canvas.draw(cell, glyph, frame.colors.alert ?? frame.colors.accent, undefined, bold)
-      return
-    default: // bright look-alike
-      frame.canvas.draw(cell, glyph, frame.colors.text, undefined, bold)
-  }
+  const style = hash(id, cycle, 5) % 4
+  const fg = style === 1 ? (frame.colors.alert ?? frame.colors.accent) : frame.colors.text
+  const bg = style === 0 ? frame.palette.fade(fg, cell.bg)[5] : undefined
+  frame.canvas.draw(cell, glyph, fg, bg, bold)
 }
 
 export const glitchLoading: LoadingAnimation = {

@@ -22,7 +22,7 @@ Read OpenCode release notes right in the terminal — in your language.
 - **Three views:** _Highlights_, _For me_ (highlights + up to five entries matching your interests), _All_.
 - **Any language:** translation through any model OpenCode can reach; free `opencode/*-free` models never fall back to
   a paid one.
-- **Offline-friendly:** notes and translations are cached; reopening costs nothing.
+- **Offline-friendly:** saved notes and translations open without waiting for the network or spending tokens.
 - **Animated:** a glitch wave while the model works and a decoding transition when the text arrives. Animations are
   swappable files — write your own.
 
@@ -110,6 +110,15 @@ To install this plugin for the user, globally:
 
 A new translation sends the public release notes (and, in _For me_, your interests) to the selected provider and may
 spend tokens. Switching language, view or version cancels the request in flight.
+
+The window fits short notes and scrolls long ones. It shows saved notes first and checks for a new release on
+opening, at most every five minutes. The full history is fetched after an hour or when required notes are missing.
+`/changelog` follows a newly found release; `/changelog 2.x.y`, the window opened after an OpenCode upgrade, and a
+version picked by hand stay on their version and show a notice instead.
+
+The notes, translations and personal selections are read on demand from
+`${XDG_STATE_HOME:-~/.local/state}/opencode/plugin-cache/trin4ik.changelog/<channel>/`. The first open moves
+existing caches out of the host's `tui/` directory; preferences and the launch marker stay there.
 
 ### Options
 

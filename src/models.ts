@@ -2,22 +2,19 @@
 import type { OpenCodeClient, ModelInfo } from "@opencode/client"
 
 export type ModelRef = { providerID: string; id: string; variant?: string }
+const usable = (model: ModelInfo) =>
+  model.enabled && model.status !== "deprecated" && model.capabilities.output.includes("text")
 
 // model.list uses the default location, so a project-specific inventory may differ from global generate resolution.
 export async function loadModels(client: Pick<OpenCodeClient, "model">, signal: AbortSignal): Promise<ModelInfo[]> {
-  const output = await client.model.list(undefined, { signal })
-  return output.data.filter(
-    (model) => model.enabled && model.status !== "deprecated" && model.capabilities.output.includes("text"),
-  )
+  return (await client.model.list(undefined, { signal })).data.filter(usable)
 }
 
 export function isFree(model: ModelInfo): boolean {
   return (
     model.providerID === "opencode" &&
     model.id.endsWith("-free") &&
-    model.enabled &&
-    model.status !== "deprecated" &&
-    model.capabilities.output.includes("text") &&
+    usable(model) &&
     model.cost.length > 0 &&
     model.cost.every((tier) => tier.input === 0 && tier.output === 0 && tier.cache.read === 0 && tier.cache.write === 0)
   )
@@ -36,30 +33,26 @@ export function assertFreeSelection(models: ModelInfo[], selected?: ModelRef) {
 }
 
 export function freeCandidates(models: ModelInfo[], preferred?: ModelRef): ModelRef[] {
-  const candidates = models.filter(isFree)
-  const ordered = candidates.sort((left, right) => {
-    const rank = (model: ModelInfo) => {
-      if (preferred && model.providerID === preferred.providerID && model.id === preferred.id) return -1
-      const index = PREFERRED_FREE_IDS.indexOf(model.id)
-      return index < 0 ? PREFERRED_FREE_IDS.length : index
-    }
-    return (
-      rank(left) - rank(right) || left.id.localeCompare(right.id) || left.providerID.localeCompare(right.providerID)
+  const matches = (model: ModelInfo) => preferred?.providerID === model.providerID && preferred.id === model.id
+  const rank = (model: ModelInfo) => {
+    if (matches(model)) return -1
+    const index = PREFERRED_FREE_IDS.indexOf(model.id)
+    return index < 0 ? PREFERRED_FREE_IDS.length : index
+  }
+  return models
+    .filter(isFree)
+    .sort(
+      (left, right) =>
+        rank(left) - rank(right) || left.id.localeCompare(right.id) || left.providerID.localeCompare(right.providerID),
     )
-  })
-  return ordered.map((model) => {
-    const result: ModelRef = { providerID: model.providerID, id: model.id }
-    if (preferred?.providerID === model.providerID && preferred.id === model.id && preferred.variant === undefined) {
-      return result
-    }
-    const supportedVariant = model.variants.find((item) => item.id === preferred?.variant)?.id
-    const variant =
-      preferred?.providerID === model.providerID && preferred.id === model.id && supportedVariant
-        ? supportedVariant
-        : model.variants.find((item) => item.id === "low")?.id
-    if (variant) result.variant = variant
-    return result
-  })
+    .map((model) => {
+      const result: ModelRef = { providerID: model.providerID, id: model.id }
+      if (matches(model) && preferred?.variant === undefined) return result
+      const variant =
+        (matches(model) && model.variants.find((item) => item.id === preferred?.variant)?.id) ||
+        model.variants.find((item) => item.id === "low")?.id
+      return variant ? { ...result, variant } : result
+    })
 }
 
 export function modelKey(model: ModelRef): string {
