@@ -136,10 +136,16 @@ export function createChangelogService(context: Plugin.Context, open: (version?:
   )
   let legacyRemoval: Promise<void> | undefined
   const installed = V2_VERSION.test(context.app.version) ? context.app.version : undefined
-  const translator = createTranslator(context.client, () => translations.read() ?? { entries: {} }, translations.save, {
-    read: () => selections.read() ?? { entries: {} },
-    save: selections.save,
-  })
+  const translator = createTranslator(
+    context.client,
+    () => translations.read() ?? { entries: {} },
+    translations.save,
+    {
+      read: () => selections.read() ?? { entries: {} },
+      save: selections.save,
+    },
+    () => context.location?.directory,
+  )
   const settings = createMemo(() => {
     // @legacy The earlier paid default was saved even if the user did not pick it.
     const oldDefault =

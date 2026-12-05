@@ -15,9 +15,11 @@ export function createModelPicker(service: ChangelogService, version: () => stri
     const current = new AbortController()
     controller = current
     setLoading(true)
-    const models = await loadModels(context.client, current.signal).catch((cause) => {
-      if (!current.signal.aborted) toast("Could not load models", cause)
-    })
+    const models = await loadModels(context.client, current.signal, () => context.location?.directory).catch(
+      (cause) => {
+        if (!current.signal.aborted) toast("Could not load models", cause)
+      },
+    )
     if (current.signal.aborted) return
     setLoading(false)
     if (!models) return

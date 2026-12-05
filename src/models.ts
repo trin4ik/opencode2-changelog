@@ -5,9 +5,24 @@ export type ModelRef = { providerID: string; id: string; variant?: string }
 const usable = (model: ModelInfo) =>
   model.enabled && model.status !== "deprecated" && model.capabilities.output.includes("text")
 
-// model.list uses the default location, so a project-specific inventory may differ from global generate resolution.
-export async function loadModels(client: Pick<OpenCodeClient, "model">, signal: AbortSignal): Promise<ModelInfo[]> {
-  return (await client.model.list(undefined, { signal })).data.filter(usable)
+/** Directory of the open TUI window; undefined falls back to the server's default location. */
+export type Where = () => string | undefined
+
+// @note Without a location the server uses its own start directory. When that location is idle-evicted, the request
+// boots it and is answered before its plugins load providers: `generate` then fails with "Model not found" (404).
+// Requests therefore go to the window's already-running location (`x-opencode-directory`, OpenCode 2.4.4
+// packages/server/src/location.ts `requestRef`).
+export function at(signal: AbortSignal, where?: Where) {
+  const directory = where?.()
+  return directory ? { signal, headers: { "x-opencode-directory": encodeURIComponent(directory) } } : { signal }
+}
+
+export async function loadModels(
+  client: Pick<OpenCodeClient, "model">,
+  signal: AbortSignal,
+  where?: Where,
+): Promise<ModelInfo[]> {
+  return (await client.model.list(undefined, at(signal, where))).data.filter(usable)
 }
 
 export function isFree(model: ModelInfo): boolean {

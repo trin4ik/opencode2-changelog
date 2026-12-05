@@ -1,7 +1,7 @@
 // Source-preserving translation and personal item selection through the host, with bounded caches and free-only policy.
 import type { OpenCodeClient } from "@opencode/client"
 import { createHash, randomUUID } from "node:crypto"
-import { assertFreeSelection, canRotateFree, freeCandidates, loadModels, type ModelRef } from "./models"
+import { assertFreeSelection, at, canRotateFree, freeCandidates, loadModels, type ModelRef, type Where } from "./models"
 import { transitions } from "./motion/index"
 import { candidateItems, mainNotes, releaseItems, type Release } from "./releases"
 export type TranslationSettings = {
@@ -249,6 +249,7 @@ export function createTranslator(
   cache: () => TranslationCache,
   save: (mutation: (draft: TranslationCache) => void) => Promise<void>,
   selectionStore?: Store<SelectionCache["entries"][string]>,
+  where?: Where,
 ) {
   const memory: SelectionCache = { entries: {} }
   const selections = selectionStore ?? {
@@ -264,7 +265,7 @@ export function createTranslator(
   ) {
     return within(signal, timeout, async (signal) => {
       if (!settings.freeOnly) return { ...(await operation(settings.model, signal)), model: settings.model }
-      const models = await loadModels(client, signal)
+      const models = await loadModels(client, signal, where)
       assertFreeSelection(models, settings.model)
       const candidates = freeCandidates(models, settings.model).slice(0, 3)
       if (!candidates.length) throw new Error("No confirmed free models available. No paid model was selected.")
@@ -272,7 +273,7 @@ export function createTranslator(
         signal.throwIfAborted()
         // @note Recheck price after a failed generation; never rotate using stale pricing.
         if (index > 0) {
-          const current = freeCandidates(await loadModels(client, signal), model)
+          const current = freeCandidates(await loadModels(client, signal, where), model)
           signal.throwIfAborted()
           if (!current.some((item) => item.providerID === model.providerID && item.id === model.id)) continue
         }
@@ -299,7 +300,7 @@ export function createTranslator(
     const prompt = [...instructions, `BEGIN ${boundary}`, data, `END ${boundary}`].join("\n\n")
     const response = await ((client as Client).experimental?.generate ?? client.generate).text(
       { prompt, model },
-      { signal },
+      at(signal, where),
     )
     signal.throwIfAborted()
     return response.text

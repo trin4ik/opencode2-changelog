@@ -6,6 +6,9 @@
 - Show saved notes while checking for updates. Unpinned windows follow a new release; pinned windows show a notice.
 - Migrate notes, translations and selections out of the TUI store and load them only when opening the changelog.
 - Reduce animation capture work without removing the loading effect or any of the three transitions.
+- Fix: translation and the model list now use the open window's directory. Without it the request went to the
+  server's start directory; when that location was idle-evicted, the request booted it and failed with
+  "Model not found" before its providers loaded.
 
 ## 0.1.3 — 2026-11-01
 
